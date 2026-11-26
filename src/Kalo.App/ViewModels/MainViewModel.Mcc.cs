@@ -6,8 +6,8 @@ using Kalo.Core.Scripting.Multiplayer;
 namespace Kalo.App.ViewModels;
 
 /// <summary>
-/// Play in MCC: builds the chosen map into a real .map with HREK's tool.exe, puts it with the chosen gametype in
-/// Kalo's local MCC mod ("Kalo Playtest", see <see cref="MccMod"/>), and says how to start it. Slower than Play (the
+/// Play in MCC: builds the chosen map into a real .map with HREK's tool.exe, puts it with the mod's gametypes in
+/// that map's own local MCC mod (see <see cref="MccMod"/>), and says how to start it. Slower than Play (the
 /// build takes minutes, nothing is reloaded live), but the game runs as a real custom game: the map's Forge setup
 /// and Megalo labels work there, unlike in reach_tag_test started on a map.
 /// </summary>
@@ -67,11 +67,12 @@ public partial class MainViewModel
 
             int objectTypes = (await GetScriptObjectsAsync())?.Entries.Count ?? 256;
             mod.SetMap(scenario, mapName + " (Kalo)", objectTypes);
-            var folders = mod.SetGameVariants(variants);
+            var folders = mod.SetGameVariants(scenario, ModSlugForContent, variants);
             bool registered = mod.RegisterWithMcc();
 
-            Log($"Play in MCC: the mod \"Kalo playtest\" is ready in {mod.ModFolder}" +
+            Log($"Play in MCC: the MCC mod \"{mapName} (Kalo)\" is ready in {mod.FolderFor(scenario)}" +
                 (registered ? $" and MCC now looks for mods in {mod.Root} ({MccMod.ManifestFile})." : "."));
+            LogMccMaps(mod);
             if (variants.Count > 0)
                 Log($"Play in MCC: your game types ({string.Join(", ", titles)}) are in the Action Sack folder of the game type list. Put in " + string.Join(" and ", folders) +
                     (folders.Count == 1 ? ". MCC lists game types from its own folder (LocalFiles\\<id>\\HaloReach\\GameType), which it makes the first time you save a game type in Custom Games: save any one once, then Play in MCC again." : "."));
@@ -115,10 +116,35 @@ public partial class MainViewModel
         Log($"Play in MCC: {mapName}.map built in {clock.Elapsed.TotalMinutes:F1} min.");
         mod.SetCampaignMap(scenario, mapName + " (Kalo)", points);
         bool registered = mod.RegisterWithMcc();
-        Log($"Play in MCC: the mod \"Kalo playtest\" now holds the campaign mission {mapName} ({mod.ModFolder})" +
+        Log($"Play in MCC: the MCC mod \"{mapName} (Kalo)\" holds the campaign mission ({mod.FolderFor(scenario)})" +
             (registered ? $"; MCC now looks for mods in {mod.Root}." : ".") +
-            " Start MCC from Steam with mods (anti-cheat off), then Campaign → Halo: Reach and pick the mod's campaign \"Kalo playtest\". " +
+            " Start MCC from Steam with mods (anti-cheat off), then Campaign → Halo: Reach and pick the campaign \"" + mapName + " (Kalo)\". " +
             "Kalo has not yet checked campaign mods in MCC itself: if the mission is not listed, tell Claude what MCC shows.");
+        LogMccMaps(mod);
+    }
+
+    private void LogMccMaps(MccMod mod)
+    {
+        var maps = mod.InstalledMaps();
+        Log($"Play in MCC: MCC now has {maps.Count} map(s) from Kalo ({maps.Sum(m => m.Bytes) / 1048576:N0} MB): {string.Join(", ", maps.Select(m => m.Title))}. Remove some with Play > Maps in MCC.");
+    }
+
+    /// <summary>The maps Kalo has put in MCC (Play > Maps in MCC).</summary>
+    public IReadOnlyList<MccMod.InstalledMap> MccMaps() => Paths == null ? Array.Empty<MccMod.InstalledMap>() : new MccMod(Paths).InstalledMaps();
+
+    /// <summary>Takes a map out of MCC: deletes its mod folder (the map can be built again any time).</summary>
+    public void RemoveMccMap(MccMod.InstalledMap map)
+    {
+        if (Paths == null || IsBuildingForMcc) return;
+        try
+        {
+            new MccMod(Paths).RemoveMap(map.Folder);
+            Log($"Removed \"{map.Title}\" from MCC ({map.Folder}). Your game types stay in MCC's list.");
+        }
+        catch (Exception ex)
+        {
+            AddProblem("error", $"Could not remove \"{map.Title}\" from MCC (close MCC and try again): {ex.Message}", map.Scenario);
+        }
     }
 
     /// <summary>The game menu folder (Megalo category) Kalo lists your game types in, in MCC.</summary>

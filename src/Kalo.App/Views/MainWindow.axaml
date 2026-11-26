@@ -50,6 +50,10 @@
             <Separator />
             <MenuItem Header="Play in MCC (builds a real map: a few minutes; MCC with mods)" Command="{Binding PlayInMccCommand}" />
             <MenuItem Header="Stop the MCC build" Command="{Binding StopMccBuildCommand}" IsEnabled="{Binding IsBuildingForMcc}" />
+            <!-- Filled when opened: one entry per map Kalo has put in MCC, each with Remove. -->
+            <MenuItem Header="Maps in MCC" SubmenuOpened="MccMaps_Opened">
+              <MenuItem Header="..." IsEnabled="False" />
+            </MenuItem>
             <MenuItem Header="Export the map as a Forge variant (vanilla MCC, no mods)" Command="{Binding ExportForgeVariantCommand}" />
           </MenuItem>
           <MenuItem Header="_Help">

@@ -10,6 +10,29 @@ namespace Kalo.App.Views;
 
 public partial class MainWindow : Window
 {
+    /// <summary>Play > Maps in MCC: lists the maps Kalo has put in MCC, each with a Remove entry under it.</summary>
+    private void MccMaps_Opened(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is not MenuItem menu || !ReferenceEquals(e.Source, menu) || DataContext is not MainViewModel vm) return;
+        FillMccMapsMenu(menu, vm);
+    }
+
+    public static void FillMccMapsMenu(MenuItem menu, MainViewModel vm)
+    {
+        menu.Items.Clear();
+        var maps = vm.MccMaps();
+        if (maps.Count == 0) menu.Items.Add(new MenuItem { Header = "No maps yet: Play in MCC adds the map you build", IsEnabled = false });
+        foreach (var map in maps)
+        {
+            var remove = new MenuItem { Header = "Remove from MCC (deletes the built map; Play in MCC builds it again)", IsEnabled = !vm.IsBuildingForMcc };
+            remove.Click += (_, _) => vm.RemoveMccMap(map);
+            // Underscores would be read as keyboard shortcuts: doubled, they show as they are.
+            var entry = new MenuItem { Header = $"{map.Title}{(map.Campaign ? " · mission" : "")} · {map.Bytes / 1048576:N0} MB · {map.Updated:g}".Replace("_", "__") };
+            entry.Items.Add(remove);
+            menu.Items.Add(entry);
+        }
+    }
+
     public MainWindow()
     {
         InitializeComponent();

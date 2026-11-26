@@ -65,6 +65,7 @@ public sealed class Tour
                 if (AppArgs.Current.TourSections?.Contains("loadouts", StringComparer.OrdinalIgnoreCase) == true) await Section("loadouts", LoadoutsSection);
                 if (AppArgs.Current.TourSections?.Contains("templates", StringComparer.OrdinalIgnoreCase) == true) await Section("templates", TemplatesSection);
                 if (AppArgs.Current.TourSections?.Contains("zones-play", StringComparer.OrdinalIgnoreCase) == true) await Section("zones-play", ZonesPlay);
+                if (AppArgs.Current.TourSections?.Contains("mcc-maps", StringComparer.OrdinalIgnoreCase) == true) await Section("mcc-maps", MccMaps);
                 if (AppArgs.Current.TourSections?.Contains("wall-rot", StringComparer.OrdinalIgnoreCase) == true) await Section("wall-rot", WallRot);
                 if (AppArgs.Current.TourSections?.Contains("volumes-play", StringComparer.OrdinalIgnoreCase) == true) await Section("volumes-play", VolumesPlay);
                 if (AppArgs.Current.TourSections?.Contains("new-weapon", StringComparer.OrdinalIgnoreCase) == true) await Section("new-weapon", NewWeapon);
@@ -129,10 +130,10 @@ public sealed class Tour
             foreach (var pr in _vm.Problems.Take(5)) Say($"problem: {pr.Severity}: {pr.Message}");
             var mod = new Kalo.Core.MccMod(_vm.Paths!);
             string map = System.IO.Path.GetFileName(name);
-            Check(File.Exists(System.IO.Path.Combine(mod.ModFolder, "maps", map + ".map")), "the mod has the built map");
-            Check(File.Exists(System.IO.Path.Combine(mod.ModFolder, "multiplayer", map + ".json")), "the mod has the map's description");
-            Check(File.Exists(System.IO.Path.Combine(mod.ModFolder, "ModInfo.json")), "the mod has its ModInfo.json");
-            int variants = Directory.GetFiles(System.IO.Path.Combine(mod.ModFolder, "haloreach", "game_variants"), "kalo_*.bin").Length;
+            Check(File.Exists(System.IO.Path.Combine(mod.FolderFor(_vm.SelectedScenario!), "maps", map + ".map")), "the mod has the built map");
+            Check(File.Exists(System.IO.Path.Combine(mod.FolderFor(_vm.SelectedScenario!), "multiplayer", map + ".json")), "the mod has the map's description");
+            Check(File.Exists(System.IO.Path.Combine(mod.FolderFor(_vm.SelectedScenario!), "ModInfo.json")), "the mod has its ModInfo.json");
+            int variants = Directory.GetFiles(System.IO.Path.Combine(mod.FolderFor(_vm.SelectedScenario!), "haloreach", "game_variants"), "kalo-*.bin").Length;
             int mine = _vm.GametypeChoices.Count(g => g.Path?.Contains(@"\mods\", StringComparison.OrdinalIgnoreCase) == true);
             Check(variants == mine && !_vm.Problems.Any(p => p.Severity == "error"), $"the mod has all {mine} game type(s) of the mod, compiled in the Action Sack folder ({variants})");
             Check(File.Exists(Kalo.Core.MccMod.ManifestFile) && File.ReadAllLines(Kalo.Core.MccMod.ManifestFile).Any(l => l.Trim().Equals(mod.Root, StringComparison.OrdinalIgnoreCase)),
@@ -1601,6 +1602,55 @@ public sealed class Tour
             }
             try { File.Delete(marker); } catch { }
         }
+    }
+
+    /// <summary>Play in MCC keeps one mod per map: checked on made-up maps in a scratch folder (MCC's real folders are only read).</summary>
+    private Task MccMaps()
+    {
+        string root = System.IO.Path.Combine(_dir, "mcc-scratch-" + DateTime.Now.ToString("HHmmss"));
+        var paths = new Kalo.Core.KaloPaths { Repo = root, Workspace = System.IO.Path.Combine(root, "ws"), Hrek = _vm.Paths!.Hrek };
+        string player = System.IO.Path.Combine(root, "player");
+        Directory.CreateDirectory(player);
+        var mod = new Kalo.Core.MccMod(paths) { PlayerFolders = () => new[] { player } };
+        void FakeBuild(string scenario)
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(mod.BuiltMap(scenario))!);
+            File.WriteAllBytes(mod.BuiltMap(scenario), new byte[2048]);
+        }
+        const string a = @"levels\mods\one\arena\arena", b = @"levels\mods\two\arena\arena", c = @"levels\mods\one\mission\mission";
+        // The single mod of earlier versions, holding map a.
+        string legacy = System.IO.Path.Combine(mod.Root, Kalo.Core.MccMod.LegacyFolderName);
+        FakeBuild(a); mod.SetMap(a, "arena (Kalo)", 4);
+        Directory.Move(mod.FolderFor(a), legacy);
+        Check(mod.InstalledMaps().Count == 1, "the old single mod is listed");
+        FakeBuild(a); mod.SetMap(a, "arena (Kalo)", 4);
+        Check(mod.InstalledMaps().Count == 1 && !Directory.Exists(legacy), "building its map again replaces the old single mod");
+        File.WriteAllBytes(System.IO.Path.Combine(player, "kalo_rules.bin"), new byte[1]);
+        File.WriteAllBytes(System.IO.Path.Combine(player, "mine.bin"), new byte[1]);
+        mod.SetGameVariants(a, "one", new[] { ("kalo_rules.bin", new byte[] { 1 }), ("kalo_old.bin", new byte[] { 1 }) });
+        FakeBuild(b); mod.SetMap(b, "arena two (Kalo)", 4);
+        mod.SetGameVariants(b, "two", new[] { ("kalo_rules.bin", new byte[] { 2 }) });
+        FakeBuild(c); mod.SetCampaignMap(c, "mission (Kalo)", new[] { ("Start", "zs") });
+        mod.SetGameVariants(a, "one", new[] { ("kalo_rules.bin", new byte[] { 3 }) });
+        var maps = mod.InstalledMaps();
+        Check(maps.Count == 3 && maps.Select(m => m.Folder).Distinct().Count() == 3 && maps.Count(m => m.Campaign) == 1,
+            "three maps stay side by side (two with the same file name, one mission): " + string.Join(", ", maps.Select(m => m.Title)));
+        var files = Directory.GetFiles(player).Select(System.IO.Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Check(files.SequenceEqual(new[] { "kalo-one-rules.bin", "kalo-two-rules.bin", "mine.bin" }),
+            "each mod's game types are replaced, the other mod's and your own stay: " + string.Join(", ", files!));
+        int inMods = Directory.GetFiles(mod.Root, "kalo-one-*.bin", SearchOption.AllDirectories).Length;
+        Check(inMods == 1, $"a game type is in one MCC mod only ({inMods})");
+        mod.RemoveMap(maps.First(m => m.Title == "arena two (Kalo)").Folder);
+        Check(mod.InstalledMaps().Count == 2, "Remove takes that map out only");
+        bool refused = false;
+        try { mod.RemoveMap(player); } catch (InvalidOperationException) { refused = true; }
+        Check(refused && Directory.Exists(player), "Remove refuses folders that are not Kalo's MCC mods");
+        // The menu, on the real list (read only).
+        var menu = new Avalonia.Controls.MenuItem();
+        Kalo.App.Views.MainWindow.FillMccMapsMenu(menu, _vm);
+        int real = _vm.MccMaps().Count;
+        Check(menu.Items.Count == Math.Max(1, real), $"Play > Maps in MCC lists {real} map(s): " + string.Join(", ", _vm.MccMaps().Select(m => m.Title)));
+        return Task.CompletedTask;
     }
 
     /// <summary>
